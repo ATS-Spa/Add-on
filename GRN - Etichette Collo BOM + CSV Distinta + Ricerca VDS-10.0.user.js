@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GRN - Etichette Collo BOM + CSV Distinta + Ricerca VDS
 // @namespace    http://tampermonkey.net/
-// @version      10.0
+// @version      10.1
 // @description  BOM perfetto + CSV completo + Etichette con QR nitidi (30x30) + campi ravvicinati+Equivalenze
 // @author       Daniele Izzo
 // @match        http://172.18.20.20/*
@@ -387,18 +387,18 @@ function aggiornaRigheCatalogoBP() {
                 <h2>CONTENUTO COLLO</h2>
             </div>
             <div class="info">
-                <p class="line compact"><strong>Padre:</strong> <span class="codice">${padre}</span></p>
-
-                <!-- Material Code + QR 50x50 -->
+                <!-- Padre + QR Material Code sulla stessa riga (staccato dal QR Seriale) -->
                 <div class="line material-row">
-                    <span><strong>Material Code:</strong> ${materialCode}</span>
-                    <canvas id="${qrIdMaterial}" class="qr-code" data-text="${materialCode}"></canvas>
+                    <span><strong>Padre:</strong> <span class="codice">${padre}</span></span>
+                    <canvas id="${qrIdMaterial}" class="qr-mini" data-text="${materialCode}"></canvas>
                 </div>
+
+                <p class="line compact"><strong>Material Code:</strong> ${materialCode}</p>
 
                 <!-- Seriale + QR 50x50 sotto -->
                 <div class="line material-row">
                     <span><strong>Seriale:</strong> <span class="seriale">${seriale}</span></span>
-                    <canvas id="${qrIdSeriale}" class="qr-code" data-text="${seriale}"></canvas>
+                    <canvas id="${qrIdSeriale}" class="qr-mini" data-text="${seriale}"></canvas>
                 </div>
             </div>
             <hr>
@@ -406,9 +406,16 @@ function aggiornaRigheCatalogoBP() {
             <table>
                 <thead><tr><th>Codice</th><th>SapCode</th><th>Qty</th><th>Lotto/SN</th></tr></thead>
                 <tbody>
-                   ${figli.map(f =>
-                       `<tr><td><strong>${f.figlio}</strong></td><td>${f.pn || '—'}</td><td>${f.qty}</td><td>${f.lotto || '—'}</td></tr>`
-                   ).join('')}
+                   ${figli.map((f, i) => {
+                       // QR alternato nella colonna Codice: righe pari prima del codice, dispari dopo il codice (a destra della cella)
+                       const qr = `<canvas class="qr-mini" data-text="${f.figlio}"></canvas>`;
+                       const cod = `<strong>${f.figlio}</strong>`;
+                       const sx = i % 2 === 0;
+                       return `<tr>`
+                           + `<td class="cod-cell"><div class="cod-wrap">${sx ? qr : '<span></span>'}${cod}${sx ? '<span></span>' : qr}</div></td>`
+                           + `<td>${f.pn || '—'}</td><td>${f.qty}</td><td>${f.lotto || '—'}</td>`
+                           + `</tr>`;
+                   }).join('')}
                 </tbody>
             </table>
             <div class="footer">Commessa: ${commessa} | Rif: ${rif}</div>
@@ -471,25 +478,36 @@ function aggiornaRigheCatalogoBP() {
     .info {
         font-size:0.78em;
         line-height:1;
-        margin-bottom:2px;
+        margin-bottom:0;
     }
 
-    .line { margin:1px 0; }
-    .line.compact { margin:0; }
+    .line { margin:0; }
+    .line.compact { margin:0 0 1px; }
 
+    /* Righe Material Code / Seriale: QR stessa misura dei componenti, spazi minimi */
     .material-row {
         display:flex;
         align-items:center;
         justify-content:space-between;
-        margin:2px 0;
-        gap:12px;
+        margin:1px 0;
+        gap:6px;
     }
 
-    .qr-code {
-        width:30px;
-        height:30px;
+    /* QR piccolo accanto al codice componente */
+    .cod-cell { white-space:nowrap; }
+    /* 3 slot fissi: [QR sx] [codice centrato] [QR dx] → il codice resta sempre nella stessa posizione */
+    .cod-wrap {
+        display:grid;
+        grid-template-columns:19px 1fr 19px;
+        align-items:center;
+        gap:3px;
+    }
+    .cod-wrap strong { text-align:center; }
+    .qr-mini {
+        width:19px;
+        height:19px;
         flex-shrink:0;
-        margin:2px 0;
+        image-rendering:pixelated;
     }
 
     .codice {
@@ -526,6 +544,7 @@ function aggiornaRigheCatalogoBP() {
         padding:1px 2px;
         text-align:left;
     }
+    tbody td { padding:3px 2px; } /* leggero respiro tra le righe componenti */
 
     th {
         background:#f0f0f0;
@@ -539,6 +558,9 @@ function aggiornaRigheCatalogoBP() {
         margin-top:4px;
     }
 
+    /* Niente margine superiore di pagina: logo e titolo salgono fino al bordo del foglio */
+    @page { margin-top:0; }
+
     @media print {
         body {
             padding:0;
@@ -548,6 +570,7 @@ function aggiornaRigheCatalogoBP() {
         .etichetta {
             border:none;
             margin:0;
+            padding-top:0;
             break-after: page;
         }
     }
@@ -558,14 +581,17 @@ function aggiornaRigheCatalogoBP() {
             <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
             <script>
                 function generaQR() {
-                    document.querySelectorAll('.qr-code').forEach(canvas => {
+                    // Tutti i QR (intestazione + componenti): generati ad alta risoluzione e ridotti via CSS (19px) per restare nitidi in stampa
+                    document.querySelectorAll('.qr-mini').forEach(canvas => {
                         const text = canvas.getAttribute('data-text');
                         if (text && text !== '—') {
                             QRCode.toCanvas(canvas, text.trim(), {
                                 errorCorrectionLevel: 'M',
-                                width: 30,
-                                margin: 1
+                                width: 110,
+                                margin: 0
                             });
+                            canvas.style.width = '19px';
+                            canvas.style.height = '19px';
                         }
                     });
                 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GRN - Estrazione MOD + Etichette 10x10 - 10x5
 // @namespace    http://tampermonkey.net/
-// @version      35.2
+// @version      35.3
 // @description  Esporta seriali e lotti in CSV e XLXS separati e aggiunge funzionalità di stampa etichette 10x10 e 10x5 + filtro e scroll righe patch 02092026
 // @author       Daniele Izzo
 // @match        http://172.18.20.20/GRN/*
@@ -1087,6 +1087,11 @@ function printLabelsForRow(dataRow) {
     }
 
 function addPrintButtonsToRows() {
+    // Verbale di scarico (/GRN/VDS/): righe colli senza seriali → niente stampa/CDC/ubicazione
+    if (location.pathname.includes('/GRN/VDS/')) {
+        document.querySelectorAll('.stampa-wrapper').forEach(w => w.remove());
+        return;
+    }
     const righe = document.querySelectorAll('li.item-content.item-input.item-input-outline');
     if (righe.length === 0) {
         console.log('Nessuna riga trovata nella pagina');

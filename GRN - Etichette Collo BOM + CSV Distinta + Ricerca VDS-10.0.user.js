@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GRN - Etichette Collo BOM + CSV Distinta + Ricerca VDS
 // @namespace    http://tampermonkey.net/
-// @version      10.1
+// @version      11.0
 // @description  BOM perfetto + CSV completo + Etichette con QR nitidi (30x30) + campi ravvicinati+Equivalenze
 // @author       Daniele Izzo
 // @match        http://172.18.20.20/*
@@ -719,6 +719,8 @@ function aggiornaRigheCatalogoBP() {
     function addExportUI() {
         //  NON mostrare i pulsanti se siamo su /Pick/
         if (window.location.href.includes('/Pick/')) return;
+        //  NON mostrare i pulsanti BOM sul Verbale di scarico
+        if (window.location.pathname.includes('/GRN/VDS/')) return;
 
         let wrapper = document.getElementById('export-print-wrapper');
         if (!wrapper) {

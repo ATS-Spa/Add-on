@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GRN - Etichette Collo BOM + CSV Distinta + Ricerca VDS
 // @namespace    http://tampermonkey.net/
-// @version      11.0
+// @version      12.1
 // @description  BOM perfetto + CSV completo + Etichette con QR nitidi (30x30) + campi ravvicinati+Equivalenze
 // @author       Daniele Izzo
 // @match        http://172.18.20.20/*
@@ -827,4 +827,127 @@ new MutationObserver(() => {
 }
     aggiungiRicercaVDS();
 }).observe(document.body, { childList: true, subtree: true });
+    // ===================== DISTINTA: CHIUSURA A FINE SCANSIONE + RIGA SCAN SEMPRE A VIDEO =====================
+    // Le righe chiuse sono solo nascoste: etichette e CSV BOM continuano a leggerle.
+    const distinteRiaperte = new Set(); // distinte complete riaperte a mano dall'operatore
+    const stileDistinta = document.createElement('style');
+    stileDistinta.textContent = `
+        .bom-riga-chiusa { display:none !important; }
+        .bom-mostra { display:inline-block; margin-left:8px; padding:2px 10px; border-radius:10px; background:#28a745; color:#fff; font-size:12px; font-weight:bold; cursor:pointer; }
+    `;
+    document.head.appendChild(stileDistinta);
+
+    const testoBadge = (el, re) => Array.from(el.querySelectorAll('.badge')).find(b => re.test(b.textContent.trim()));
+    const righeDistinta = sez => Array.from(sez.querySelectorAll(":scope > div[style*='border-top']"))
+        .filter(r => r.querySelector("div[style*='min-width:0'], div[style*='min-width: 0']"));
+
+    function distintaCompleta(sez, righe) {
+        const b = testoBadge(sez, /^\d+\s*\/\s*\d+$/);
+        if (b) {
+            const [fatti, totale] = b.textContent.split('/').map(Number);
+            return totale > 0 && fatti >= totale;
+        }
+        return righe.length > 0 && righe.every(r => testoBadge(r, /^OK$/i));
+    }
+
+    function chiudiDistinteComplete() {
+        document.querySelectorAll(BOM_SEL).forEach(sez => {
+            const righe = righeDistinta(sez);
+            const completa = righe.length > 0 && distintaCompleta(sez, righe);
+            if (!completa) distinteRiaperte.delete(sez.id); // riga eliminata: si riapre e riparte da capo
+            const chiusa = completa && !distinteRiaperte.has(sez.id);
+            righe.forEach(r => { if (r.classList.contains('bom-riga-chiusa') !== chiusa) r.classList.toggle('bom-riga-chiusa', chiusa); });
+
+            let btn = sez.querySelector('.bom-mostra');
+            if (!completa) { if (btn) btn.remove(); return; }
+            if (!btn) {
+                const dopo = testoBadge(sez, /^\d+\s*\/\s*\d+$/) || sez.querySelector('strong');
+                if (!dopo) return;
+                btn = document.createElement('span');
+                btn.className = 'bom-mostra';
+                btn.addEventListener('click', e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!distinteRiaperte.delete(sez.id)) distinteRiaperte.add(sez.id);
+                    chiudiDistinteComplete();
+                });
+                dopo.after(btn);
+            }
+            const testo = chiusa ? '▸ Mostra lista' : '▾ Chiudi lista';
+            if (btn.textContent !== testo) btn.textContent = testo;
+        });
+    }
+
+    // --- Riga in scansione ---
+    const codiceRiga = r => (r.querySelector("div[style*='min-width:0'] > div, div[style*='min-width: 0'] > div")?.textContent || '').trim();
+    function rigaScan() {
+        for (const sez of document.querySelectorAll(BOM_SEL)) {
+            const righe = righeDistinta(sez), i = righe.findIndex(r => testoBadge(r, /^SCAN$/i));
+            if (i >= 0) return { chiave: `${sez.id}|${i}|${codiceRiga(righe[i])}`, sezId: sez.id, i, el: righe[i] };
+        }
+        return null;
+    }
+
+    let ultimaChiave = '', rigaAllInvio = null, seguiFinoA = 0, timerSegui = null;
+
+    function rigaDaMostrare() {
+        const s = rigaScan();
+        if (s) return s.el;
+        if (!rigaAllInvio) return null;
+        // Lotto appena letto: la riga non è più SCAN, ma resto lì (o sul titolo, se la distinta si è chiusa)
+        const sez = document.getElementById(rigaAllInvio.sezId);
+        const righe = sez ? righeDistinta(sez) : [];
+        const r = rigaAllInvio.primaDaFare
+            ? righe.find(x => !testoBadge(x, /^OK$/i)) || righe[0]
+            : righe[rigaAllInvio.i];
+        if (!r) return null;
+        return r.classList.contains('bom-riga-chiusa') ? sez : r;
+    }
+
+    // Visibile = dentro lo schermo e non coperta dalle barre fisse in alto
+    function siVede(el) {
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2;
+        return [r.top + 4, r.bottom - 4].every(y => {
+            const sopra = y > 0 && y < window.innerHeight && document.elementFromPoint(x, y);
+            return sopra && el.contains(sopra);
+        });
+    }
+
+    // La WebApp ridisegna e sposta la pagina dopo la lettura: per un attimo riporto la riga al centro
+    function segui(ms) {
+        seguiFinoA = Date.now() + ms;
+        if (timerSegui) return;
+        timerSegui = setInterval(() => {
+            if (Date.now() > seguiFinoA) { clearInterval(timerSegui); timerSegui = null; return; }
+            const el = rigaDaMostrare();
+            if (el && el.offsetParent && !siVede(el)) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        }, 80);
+    }
+    // Se l'operatore scorre o tocca lo schermo, comanda lui
+    ['wheel', 'touchmove', 'pointerdown'].forEach(t =>
+        window.addEventListener(t, () => { seguiFinoA = 0; }, { capture: true, passive: true }));
+
+    window.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || !e.target || e.target.tagName !== 'INPUT') return;
+        rigaAllInvio = rigaScan();
+        if (rigaAllInvio) segui(3000);
+    }, true);
+
+    // Clic su "Scansiona": nessuna riga è ancora SCAN, resto sulla prima da scansionare
+    window.addEventListener('click', e => {
+        const btn = e.target.closest?.("button[onclick*='startBomScan']");
+        const sez = btn && btn.closest(BOM_SEL);
+        if (!sez) return;
+        rigaAllInvio = { sezId: sez.id, primaDaFare: true };
+        segui(3000);
+    }, true);
+
+    function aggiornaDistinta() {
+        chiudiDistinteComplete();
+        const s = rigaScan(), chiave = s ? s.chiave : '';
+        if (chiave && chiave !== ultimaChiave) segui(3000);
+        ultimaChiave = chiave;
+    }
+    aggiornaDistinta();
+    new MutationObserver(aggiornaDistinta).observe(document.body, { childList: true, subtree: true, characterData: true });
 })();
